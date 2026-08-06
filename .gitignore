@@ -1,0 +1,17 @@
+# Dataset and generated artifacts
+data/raw/
+data/processed/
+data/external/
+models/
+reports/figures/
+reports/tables/
+reports/*.json
+
+# Python and notebooks
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/
+venv/
+.env
+
