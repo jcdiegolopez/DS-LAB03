@@ -7,6 +7,7 @@ from src.preprocessing import (
     preprocess_image,
     validate_split_integrity,
 )
+from src.evaluation import comparison_template, evaluate_classification
 
 __all__ = [
     "DEFAULT_IMAGE_SIZE",
@@ -14,5 +15,6 @@ __all__ = [
     "preprocess_batch",
     "preprocess_image",
     "validate_split_integrity",
+    "comparison_template",
+    "evaluate_classification",
 ]
-
