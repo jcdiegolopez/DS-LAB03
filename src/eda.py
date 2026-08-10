@@ -9,6 +9,9 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import matplotlib
+# El EDA se ejecuta también desde terminales sin interfaz gráfica (CI o servidores).
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns

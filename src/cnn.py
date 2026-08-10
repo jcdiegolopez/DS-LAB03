@@ -11,10 +11,11 @@ import copy
 import random
 import time
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import pandas as pd
-from PIL import Image
+from PIL import Image, ImageEnhance
 import torch
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
@@ -23,18 +24,28 @@ from torch.utils.data import DataLoader, Dataset
 class ASLDataset(Dataset):
     """Dataset de rutas de imagen con normalización fija a [0, 1]."""
 
-    def __init__(self, manifest: pd.DataFrame, labels: list[str], image_size: int = 64):
+    def __init__(
+        self,
+        manifest: pd.DataFrame,
+        labels: list[str],
+        image_size: int = 64,
+        augment: Callable[[Image.Image], Image.Image] | None = None,
+    ):
         self.paths = manifest["filepath"].tolist()
         label_to_index = {label: index for index, label in enumerate(labels)}
         self.targets = [label_to_index[label] for label in manifest["label"].tolist()]
         self.image_size = image_size
+        self.augment = augment
 
     def __len__(self) -> int:
         return len(self.paths)
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, int]:
         with Image.open(self.paths[index]) as image:
-            image = image.convert("RGB").resize((self.image_size, self.image_size), Image.Resampling.BILINEAR)
+            image = image.convert("RGB")
+            if self.augment is not None:
+                image = self.augment(image)
+            image = image.resize((self.image_size, self.image_size), Image.Resampling.BILINEAR)
             array = np.asarray(image, dtype=np.float32) / 255.0
         return torch.from_numpy(array).permute(2, 0, 1), self.targets[index]
 
@@ -48,13 +59,75 @@ def seed_everything(seed: int = 3084) -> None:
 
 
 def make_loaders(
-    splits: dict[str, pd.DataFrame], labels: list[str], batch_size: int = 64, image_size: int = 64
+    splits: dict[str, pd.DataFrame],
+    labels: list[str],
+    batch_size: int = 64,
+    image_size: int = 64,
+    train_augment: Callable[[Image.Image], Image.Image] | None = None,
 ) -> dict[str, DataLoader]:
-    datasets = {name: ASLDataset(frame, labels, image_size=image_size) for name, frame in splits.items()}
+    """Crea cargadores; la aumentación se limita explícitamente a ``train``."""
+    datasets = {
+        name: ASLDataset(
+            frame,
+            labels,
+            image_size=image_size,
+            augment=train_augment if name == "train" else None,
+        )
+        for name, frame in splits.items()
+    }
     return {
         name: DataLoader(dataset, batch_size=batch_size, shuffle=name == "train", num_workers=0)
         for name, dataset in datasets.items()
     }
+
+
+class ASLAugmentation:
+    """Aumentación fotográfica moderada para ASL, aplicada en memoria.
+
+    No incluye flip horizontal: invertir una mano puede modificar orientación o
+    significado de una seña. Los parámetros se expresan en la escala original
+    de cada fotografía y son deliberadamente pequeños para conservar la clase.
+    """
+
+    def __init__(
+        self,
+        max_rotation_degrees: float = 8.0,
+        max_translation_fraction: float = 0.08,
+        max_zoom: float = 1.10,
+        brightness_range: tuple[float, float] = (0.85, 1.15),
+    ) -> None:
+        if max_rotation_degrees < 0 or not 0 <= max_translation_fraction < 0.5:
+            raise ValueError("Los límites de rotación y traslación no son válidos.")
+        if max_zoom < 1.0 or brightness_range[0] <= 0 or brightness_range[0] > brightness_range[1]:
+            raise ValueError("Los límites de zoom o brillo no son válidos.")
+        self.max_rotation_degrees = max_rotation_degrees
+        self.max_translation_fraction = max_translation_fraction
+        self.max_zoom = max_zoom
+        self.brightness_range = brightness_range
+
+    def __call__(self, image: Image.Image) -> Image.Image:
+        width, height = image.size
+        angle = random.uniform(-self.max_rotation_degrees, self.max_rotation_degrees)
+        # El color del borde se aproxima al de la esquina para no introducir marcos negros.
+        fill = image.getpixel((0, 0))
+        transformed = image.rotate(angle, resample=Image.Resampling.BILINEAR, fillcolor=fill)
+
+        shift_x = round(random.uniform(-self.max_translation_fraction, self.max_translation_fraction) * width)
+        shift_y = round(random.uniform(-self.max_translation_fraction, self.max_translation_fraction) * height)
+        transformed = transformed.transform(
+            (width, height),
+            Image.Transform.AFFINE,
+            (1, 0, -shift_x, 0, 1, -shift_y),
+            resample=Image.Resampling.BILINEAR,
+            fillcolor=fill,
+        )
+
+        zoom = random.uniform(1.0, self.max_zoom)
+        crop_width, crop_height = max(1, round(width / zoom)), max(1, round(height / zoom))
+        left, top = (width - crop_width) // 2, (height - crop_height) // 2
+        transformed = transformed.crop((left, top, left + crop_width, top + crop_height))
+        transformed = transformed.resize((width, height), Image.Resampling.BILINEAR)
+        return ImageEnhance.Brightness(transformed).enhance(random.uniform(*self.brightness_range))
 
 
 class CNN1(nn.Module):
