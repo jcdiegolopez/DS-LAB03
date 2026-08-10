@@ -32,7 +32,11 @@ def canonical_label(folder_name: str) -> str:
 def download_asl_alphabet(output_dir: str | Path = "data/raw") -> Path:
     """Descarga ASL Alphabet con KaggleHub y devuelve la ruta local.
 
-    KaggleHub utiliza su caché y no vuelve a descargar el dataset si ya existe.
+    KaggleHub utiliza su caché local extraída y no vuelve a descargar el dataset
+    si ya existe. ``output_dir`` se conserva por compatibilidad con llamadas
+    anteriores, pero no se pasa a KaggleHub: con ``output_dir`` KaggleHub hace
+    una descarga directa como archivo y no garantiza una carpeta de clases
+    lista para el manifiesto.
     Las credenciales, cuando sean necesarias, deben configurarse con el método
     oficial de Kaggle; nunca se guardan en este repositorio.
     """
@@ -40,10 +44,8 @@ def download_asl_alphabet(output_dir: str | Path = "data/raw") -> Path:
         import kagglehub
     except ImportError as error:
         raise RuntimeError("Falta kagglehub. Ejecute: python -m pip install -r requirements.txt") from error
-    output_dir = Path(output_dir).resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
     try:
-        path = kagglehub.dataset_download(KAGGLE_DATASET_HANDLE, output_dir=str(output_dir))
+        path = kagglehub.dataset_download(KAGGLE_DATASET_HANDLE)
     except Exception as error:
         raise RuntimeError(
             "No fue posible descargar ASL Alphabet. Verifique su conexión y autenticación de Kaggle. "
@@ -197,4 +199,5 @@ def build_summary(manifest: pd.DataFrame, splits: dict[str, pd.DataFrame], inspe
 
 def save_summary(summary: dict, output_dir: str | Path) -> None:
     path = Path(output_dir) / "dataset_summary.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
